@@ -21,8 +21,6 @@
                 <div class="header-info flex-1">
                     <div class="flex-center gap-medium">
                         <h1>Stock Portfolio Manager(Scraping JSON-LD/Meta Tags)</h1>
-                        <button id="featured-settings-btn" class="btn-featured-edit"
-                            title="自動表示設定">⚙️</button>
                     </div>
                     <!-- Featured Stocks Section -->
                     <div class="featured-section mt-1-5 flex-stretch">
@@ -38,7 +36,6 @@
                                 </div>
                                 <div id="dji-price" class="featured-price">$--,---.--</div>
                                 <div id="dji-change" class="featured-change">-- (--%)</div>
-                                <div id="dji-judgment" class="featured-judgment"></div>
                             </div>
                             <!-- Nasdaq -->
                             <div class="featured-card" id="featured-nasdaq">
@@ -51,7 +48,6 @@
                                 </div>
                                 <div id="nasdaq-price" class="featured-price">--,---.--</div>
                                 <div id="nasdaq-change" class="featured-change">-- (--%)</div>
-                                <div id="nasdaq-judgment" class="featured-judgment"></div>
                             </div>
                             <!-- S&P 500 -->
                             <div class="featured-card" id="featured-sp500">
@@ -64,7 +60,6 @@
                                 </div>
                                 <div id="sp500-price" class="featured-price">-,---.--</div>
                                 <div id="sp500-change" class="featured-change">-- (--%)</div>
-                                <div id="sp500-judgment" class="featured-judgment"></div>
                             </div>
                         </div>
 
@@ -123,77 +118,6 @@
             </div>
         </div>
 
-        <!-- Featured Settings Modal -->
-        <div id="featured-settings-modal" class="modal-overlay">
-            <div class="card form-modal form-modal-wrapper">
-                <div class="flex-between mb-1-5">
-                    <h2 class="text-lg">注目株の自動表示設定</h2>
-                    <button id="featured-modal-close" class="btn-icon btn-transparent btn-close">✕</button>
-                </div>
-                <div class="form-grid form-grid-auto">
-                    <div class="form-group">
-                        <label>表示モード</label>
-                        <select id="featured-mode" aria-label="注目株の表示モード"
-                            class="select-form">
-                            <option value="manual">手動設定（固定）</option>
-                            <option value="auto_volume">自動：出来高ランキング</option>
-                            <option value="auto_up">自動：値上がり率ランキング</option>
-                            <option value="auto_tradingValue">自動：売買代金ランキング</option>
-                        </select>
-                    </div>
-                    <div id="featured-auto-options">
-                        <div class="form-group mt-1">
-                            <label>市場フィルター</label>
-                            <select id="featured-filter" aria-label="市場を選択"
-                                class="select-form">
-                                <option value="all">全市場</option>
-                                <option value="prime">東証プライム</option>
-                                <option value="standard">東証スタンダード</option>
-                                <option value="growth">東証グロース</option>
-                            </select>
-                        </div>
-                        <div class="form-group mt-1">
-                            <label>業種フィルター</label>
-                            <select id="featured-industry" aria-label="業種を選択"
-                                class="select-form">
-                                <option value="all">全業種</option>
-                                <option value="3650">電気機器</option>
-                                <option value="3700">輸送用機器</option>
-                                <option value="5250">情報・通信業</option>
-                                <option value="9050">サービス業</option>
-                                <option value="6100">小売業</option>
-                                <option value="7050">銀行業</option>
-                                <option value="3200">化学</option>
-                                <option value="3600">機械</option>
-                                <option value="6050">卸売業</option>
-                                <option value="3250">医薬品</option>
-                                <option value="8050">不動産業</option>
-                                <option value="2050">建設業</option>
-                                <option value="5050">陸運業</option>
-                                <option value="3050">食料品</option>
-                            </select>
-                        </div>
-                        <div class="form-group mt-1">
-                            <label>株価の範囲 (¥)</label>
-                            <div class="flex-center gap-small">
-                                <input type="number" id="featured-min-price" placeholder="下限なし"
-                                    class="flex-1 form-group-input">
-                                <span class="text-muted">〜</span>
-                                <input type="number" id="featured-max-price" placeholder="上限なし"
-                                    class="flex-1 form-group-input">
-                            </div>
-                        </div>
-                    </div>
-                    <div
-                        class="mt-1 alert-warning">
-                        ※自動表示中は、現在のリストにある銘柄が一時的に上書きされます。手動に戻すと元の設定に戻ります。
-                    </div>
-                    <div class="mt-1-5 flex-center gap-small">
-                        <button id="save-featured-settings" class="btn-add flex-1">適用する</button>
-                    </div>
-                </div>
-            </div>
-        </div>
 
         <!-- Floating Add Stock Modal -->
         <div id="modal-overlay" class="modal-overlay">
@@ -258,7 +182,7 @@
         <span>+</span>
     </button>
 
-    <script src="app.js?v=6"></script>
+    <script src="app.js?v=7"></script>
 </body>
 
 </html>

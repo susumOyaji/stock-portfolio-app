@@ -9,7 +9,6 @@ let autoUpdateTimer = null;
 const STORAGE_KEY = 'stock_portfolio_data';
 const SETTINGS_KEY = 'stock_portfolio_settings';
 const FEATURED_KEY = 'stock_portfolio_featured';
-const FEATURED_SETTINGS_KEY = 'stock_portfolio_featured_settings';
 
 // デフォルトの注目銘柄設定
 const DEFAULT_FEATURED = {
@@ -18,16 +17,7 @@ const DEFAULT_FEATURED = {
     sp500: { code: '^GSPC', label: 'S&P 500' }
 };
 
-const DEFAULT_FEATURED_SETTINGS = {
-    mode: 'manual', // manual, auto_volume, auto_up, auto_tradingValue
-    filter: 'all',  // all, prime, standard, growth
-    industry: 'all', // all, industry code
-    minPrice: '',
-    maxPrice: ''
-};
-
 let featuredStocks = { ...DEFAULT_FEATURED };
-let featuredSettings = { ...DEFAULT_FEATURED_SETTINGS };
 
 // --- Utilities (正規化・解析の共通処理) ---
 function normalizeNumberStr(val) {
@@ -50,6 +40,8 @@ function parsePercent(val) {
 
 function getSignClass(val) {
     const s = normalizeNumberStr(val);
+    const n = parseFloat(s);
+    if (isNaN(n) || n === 0) return 'text-muted'; // 0や数値以外は中立色（text-muted）
     if (s.startsWith('+')) return 'value-positive';
     if (s.startsWith('-')) return 'value-negative';
     return '';
@@ -66,7 +58,6 @@ function normalizeDayChangeValue(val) {
 document.addEventListener('DOMContentLoaded', async () => {
     loadData();
     loadFeaturedData();
-    loadFeaturedSettings();
     renderUI();
     setupEventListeners();
 
@@ -197,11 +188,13 @@ function updateHeaderWithMarketStatus() {
 
 // 未取得時は見やすく `-- (--%)` を返すユーティリティ
 function formatDayChangeDisplay(change, changePercent) {
-    // 空・未取得表現を標準化
-    if (!change || !changePercent) return '-- (--%)';
+    // 空・未取得（null/undefined）の場合のみ未取得表示を返す
+    if (change === null || change === undefined || changePercent === null || changePercent === undefined) {
+        return '-- (--%)';
+    }
 
-    // スクレイピングの既定値 '0' / '0%' が残っている場合は未取得とみなす
-    if ((change === '0' || change === '0.00') && (changePercent === '0%' || changePercent === '0.00%')) {
+    // 文字列として '--' が入っている場合も未取得扱い
+    if (change === '--' || changePercent === '--') {
         return '-- (--%)';
     }
 
@@ -267,37 +260,9 @@ function setupEventListeners() {
     const closeBtn = document.getElementById('modal-close');
     const overlay = document.getElementById('modal-overlay');
 
-    addBtn.addEventListener('click', () => openModal());
-    closeBtn.addEventListener('click', () => closeModal());
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
-
-    // 注目株の設定（追加）
-    const featuredSettingsBtn = document.getElementById('featured-settings-btn');
-    if (featuredSettingsBtn) {
-        featuredSettingsBtn.addEventListener('click', openFeaturedSettingsModal);
-    }
-    const featuredModalClose = document.getElementById('featured-modal-close');
-    if (featuredModalClose) {
-        featuredModalClose.addEventListener('click', closeFeaturedSettingsModal);
-    }
-    const saveFeaturedBtn = document.getElementById('save-featured-settings');
-    if (saveFeaturedBtn) {
-        saveFeaturedBtn.addEventListener('click', saveFeaturedSettingsAndUpdate);
-    }
-    const featuredModeSelect = document.getElementById('featured-mode');
-    if (featuredModeSelect) {
-        featuredModeSelect.addEventListener('change', (e) => {
-            const autoOptions = document.getElementById('featured-auto-options');
-            if (autoOptions) autoOptions.style.display = e.target.value === 'manual' ? 'none' : 'block';
-        });
-    }
-    // モーダル外クリックで閉じる
-    const featuredSettingsModal = document.getElementById('featured-settings-modal');
-    if (featuredSettingsModal) {
-        featuredSettingsModal.addEventListener('click', (e) => {
-            if (e.target === featuredSettingsModal) closeFeaturedSettingsModal();
-        });
-    }
+    if (addBtn) addBtn.addEventListener('click', () => openModal());
+    if (closeBtn) closeBtn.addEventListener('click', () => closeModal());
+    if (overlay) overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
 }
 
 function openModal(isEdit = false) {
@@ -344,13 +309,7 @@ function loadFeaturedData() {
     }
 }
 function saveFeaturedData() { localStorage.setItem(FEATURED_KEY, JSON.stringify(featuredStocks)); }
-function loadFeaturedSettings() {
-    const saved = localStorage.getItem(FEATURED_SETTINGS_KEY);
-    if (saved) {
-        try { featuredSettings = JSON.parse(saved); } catch (e) { featuredSettings = { ...DEFAULT_FEATURED_SETTINGS }; }
-    }
-}
-function saveFeaturedSettings() { localStorage.setItem(FEATURED_SETTINGS_KEY, JSON.stringify(featuredSettings)); }
+function saveFeaturedData() { localStorage.setItem(FEATURED_KEY, JSON.stringify(featuredStocks)); }
 
 // 自動更新タイマーの管理
 // 市場が開いているか定期的にチェックし、開いていればデータ更新を行う
@@ -517,9 +476,13 @@ function renderUI() {
 
     const tdcEl = document.getElementById('total-day-change');
     if (tdcEl) {
-        const sign = totalDayChange >= 0 ? '+' : '';
+        // 0の場合は符号なし、正負で出し分け
+        const sign = totalDayChange > 0 ? '+' : '';
         tdcEl.textContent = `前日比: ${sign}${formatCurrency(totalDayChange)}`;
-        tdcEl.className = totalDayChange >= 0 ? 'value-positive' : 'value-negative';
+        
+        if (totalDayChange > 0) tdcEl.className = 'value-positive';
+        else if (totalDayChange < 0) tdcEl.className = 'value-negative';
+        else tdcEl.className = 'text-muted'; // 0の場合は中立色
     }
 
     const totalSign = totalPL >= 0 ? '+' : '';
@@ -600,22 +563,36 @@ async function scrapeYahooJapan(code) {
 
         // 0. 銘柄名
         let name = null;
-        const ogTitle = doc.querySelector('meta[property="og:title"]')?.getAttribute('content');
-        if (ogTitle && !ogTitle.includes('Yahoo!ファイナンス一覧')) {
-            // タイトルから余計な情報を削る
-            let cleaned = ogTitle.split('【')[0].split('：')[0].split(':')[0].split(' - ')[0].trim();
-            // 「の株価・株式情報」などの定型句を削除
-            name = cleaned.replace(/の株価・株式情報$/, '').replace(/の株価$/, '').replace(/株価・株式情報$/, '').trim();
+        
+        // 最優先: h1タグ
+        const h1 = doc.querySelector('h1');
+        if (h1) {
+            name = h1.textContent.trim();
         }
 
-        if (!name || name === '株価・株式情報') {
-            const h1 = doc.querySelector('header h1') || doc.querySelector('h1');
-            if (h1) {
-                let h1Text = h1.textContent;
-                h1Text = h1Text.replace(/\d{4,}/g, ''); // 銘柄コード削除
-                h1Text = h1Text.replace(/[【［\[(].*?[】］\])]/g, ''); // カッコ内削除
-                h1Text = h1Text.replace(/の株価・株式情報$/, '').replace(/の株価$/, '').trim();
-                name = h1Text;
+        // 次点: title
+        if (!name || name === '株価・株式情報' || name.includes('Yahoo!')) {
+            const titleEl = doc.querySelector('title');
+            if (titleEl) {
+                name = titleEl.textContent.split('【')[0].split('：')[0].split(' - ')[0].trim();
+            }
+        }
+
+        // 最終フォールバック: og:title
+        if (!name || name === '株価・株式情報' || name.includes('Yahoo!')) {
+            const ogTitle = doc.querySelector('meta[property="og:title"]')?.getAttribute('content');
+            if (ogTitle) {
+                name = ogTitle.split('【')[0].split('：')[0].split(' - ')[0].trim();
+            }
+        }
+
+        if (name) {
+            // 末尾の不要な定型句を削除
+            name = name.replace(/の株価・株式情報$/, '').replace(/の株価$/, '').trim();
+            // 銘柄コード（数字4桁など）が末尾にあれば削除
+            name = name.replace(/\(\d{4}\)$/, '').trim();
+            if (name === '株価・株式情報' || name === 'Yahoo!ファイナンス' || name === '') {
+                name = null;
             }
         }
 
@@ -746,110 +723,123 @@ async function scrapeYahooJapan(code) {
         }
 
         // 2. 前日比 (金額と率)
-        let dayChange = '0';
-        let dayChangePercent = '0%';
+        let dayChange = null;
+        let dayChangePercent = null;
 
         // DJI/Nasdaq/S&P500 等の米国指数専用の当日変化率取得ロジック
         if (isUSIndex) {
-            const indexChangeEl = doc.querySelector('._PriceChangeLabel__primary_hse06_56 ._StyledNumber__value_1arhg_9');
+            const indexChangeEl = doc.querySelector('._PriceChangeLabel__primary_hse06_56 ._StyledNumber__value_1arhg_9') || doc.querySelector('[class*="PriceChangeLabel__primary"]');
             if (indexChangeEl) {
-                dayChange = indexChangeEl.textContent.trim().replace(/,/g, '');
-                if (!dayChange.startsWith('+') && !dayChange.startsWith('-') && dayChange !== '0') {
+                dayChange = indexChangeEl.textContent.trim().replace(/＋/g, '+').replace(/－/g, '-').replace(/,/g, '');
+                if (!dayChange.startsWith('+') && !dayChange.startsWith('-') && dayChange !== '0' && dayChange !== '0.00') {
                     dayChange = '+' + dayChange;
                 }
             }
-            const indexChangePercentEl = doc.querySelector('._PriceChangeLabel__secondary_hse06_62 ._StyledNumber__value_1arhg_9');
+            const indexChangePercentEl = doc.querySelector('._PriceChangeLabel__secondary_hse06_62 ._StyledNumber__value_1arhg_9') || doc.querySelector('[class*="PriceChangeLabel__secondary"]');
             if (indexChangePercentEl) {
-                dayChangePercent = indexChangePercentEl.textContent.trim().replace(/,/g, '') + '%';
-                if (!dayChangePercent.startsWith('+') && !dayChangePercent.startsWith('-') && dayChangePercent !== '0%') {
+                dayChangePercent = indexChangePercentEl.textContent.trim().replace(/＋/g, '+').replace(/－/g, '-').replace(/,/g, '');
+                if (!dayChangePercent.includes('%')) dayChangePercent += '%';
+                if (!dayChangePercent.startsWith('+') && !dayChangePercent.startsWith('-') && !dayChangePercent.startsWith('0')) {
                     dayChangePercent = '+' + dayChangePercent;
                 }
             }
         }
 
         // 日経平均 (998407.O) 専用の当日変化率取得ロジック
-        if (isNikkei && dayChange === '0' && dayChangePercent === '0%') {
+        if (isNikkei && !dayChange) {
             // 日経平均のセレクタ（通常の日本株と共通）
             const nikkeiDayChangeEl = doc.querySelector('span.PriceChangeLabel__primary__Y_ut span.StyledNumber__value__3rXW');
             if (nikkeiDayChangeEl) {
-                dayChange = nikkeiDayChangeEl.textContent.trim().replace(/,/g, '');
+                dayChange = nikkeiDayChangeEl.textContent.trim().replace(/＋/g, '+').replace(/－/g, '-').replace(/,/g, '');
                 if (!dayChange.startsWith('+') && !dayChange.startsWith('-') && dayChange !== '0') {
                     dayChange = '+' + dayChange;
                 }
             }
             const nikkeiDayChangePercentEl = doc.querySelector('span.PriceChangeLabel__secondary__3BXI span.StyledNumber__value__3rXW');
             if (nikkeiDayChangePercentEl) {
-                dayChangePercent = nikkeiDayChangePercentEl.textContent.trim().replace(/,/g, '') + '%';
-                if (!dayChangePercent.startsWith('+') && !dayChangePercent.startsWith('-') && dayChangePercent !== '0%') {
+                dayChangePercent = nikkeiDayChangePercentEl.textContent.trim().replace(/＋/g, '+').replace(/－/g, '-').replace(/,/g, '') + '%';
+                if (!dayChangePercent.startsWith('+') && !dayChangePercent.startsWith('-') && !dayChangePercent.startsWith('0')) {
                     dayChangePercent = '+' + dayChangePercent;
                 }
             }
         }
 
         // 日本株 (4桁コード) 専用の当日変化率取得ロジック
-        if (isJP && symbol.endsWith('.T') && dayChange === '0' && dayChangePercent === '0%') {
-            const jpDayChangeEl = doc.querySelector('span.PriceChangeLabel__primary__Y_ut span.StyledNumber__value__3rXW');
-            if (jpDayChangeEl) {
-                dayChange = jpDayChangeEl.textContent.trim().replace(/,/g, '');
-                if (!dayChange.startsWith('+') && !dayChange.startsWith('-') && dayChange !== '0') {
-                    dayChange = '+' + dayChange;
+        if (isJP && symbol.endsWith('.T') && !dayChange) {
+            const jpChangeSelectors = [
+                'span.PriceChangeLabel__primary__Y_ut span.StyledNumber__value__3rXW',
+                '._CommonPriceBoard__priceChange_1g7gt_75 ._StyledNumber__value_1arhg_9',
+                'span.PriceBoard__priceChange__1V0k span.StyledNumber__value__3rXW'
+            ];
+            for (const sel of jpChangeSelectors) {
+                const el = doc.querySelector(sel);
+                if (el) {
+                    dayChange = el.textContent.trim().replace(/＋/g, '+').replace(/－/g, '-').replace(/,/g, '');
+                    if (!dayChange.startsWith('+') && !dayChange.startsWith('-') && dayChange !== '0' && dayChange !== '0.00') {
+                        dayChange = '+' + dayChange;
+                    }
+                    if (dayChange !== null) break;
                 }
             }
-            const jpDayChangePercentEl = doc.querySelector('span.PriceChangeLabel__secondary__3BXI span.StyledNumber__value__3rXW');
-            if (jpDayChangePercentEl) {
-                dayChangePercent = jpDayChangePercentEl.textContent.trim().replace(/,/g, '') + '%';
-                if (!dayChangePercent.startsWith('+') && !dayChangePercent.startsWith('-') && dayChangePercent !== '0%') {
-                    dayChangePercent = '+' + dayChangePercent;
+
+            const jpPctSelectors = [
+                'span.PriceChangeLabel__secondary__3BXI span.StyledNumber__value__3rXW',
+                '._CommonPriceBoard__priceChange_1g7gt_75 ._StyledNumber__secondary_1g7gt_82',
+                'span.PriceBoard__priceChange__1V0k .PriceBoard__priceChangePercent__3BXI'
+            ];
+            for (const sel of jpPctSelectors) {
+                const el = doc.querySelector(sel);
+                if (el) {
+                    dayChangePercent = el.textContent.trim().replace(/＋/g, '+').replace(/－/g, '-').replace(/,/g, '') + '%';
+                    if (!dayChangePercent.startsWith('+') && !dayChangePercent.startsWith('-') && !dayChangePercent.startsWith('0')) {
+                        dayChangePercent = '+' + dayChangePercent;
+                    }
+                    if (dayChangePercent !== null) break;
                 }
             }
         }
 
-        // DJI専用のロジックで値が取得できなかった場合のみ、汎用ロジックを試す
-        if (dayChange === '0' && dayChangePercent === '0%') { // <--- New condition
-            // 戦略A: 専用クラスからの抽出（個別に取得できる場合）
-            const amtEl = doc.querySelector('._3S6pP');
-            const pctEl = doc.querySelector('._399tF');
-
-            if (amtEl) {
-                dayChange = amtEl.textContent.trim().replace(/＋/g, '+').replace(/－/g, '-').replace(/,/g, '');
-                // 数値のみで符号がない場合は + を補完（UIの色付け用）
-                if (dayChange !== '0' && dayChange !== '0.00' && !dayChange.startsWith('+') && !dayChange.startsWith('-')) {
-                    dayChange = '+' + dayChange;
-                }
-            }
-
-            if (pctEl) {
-                dayChangePercent = pctEl.textContent.trim().replace(/＋/g, '+').replace(/－/g, '-').replace(/[()%]/g, '') + '%';
-                if (dayChangePercent !== '0%' && dayChangePercent !== '0.00%' && !dayChangePercent.startsWith('+') && !dayChangePercent.startsWith('-')) {
-                    dayChangePercent = '+' + dayChangePercent;
-                }
-            }
+        // ここまでで取得できなかった場合のみ、汎用ロジックを試す
+        if (!dayChange) {
             // 戦略B: まとまった文字列（"前日比 +10 (+0.5%)" など）からのフォールバック抽出
-            if (dayChange === '0' || dayChangePercent === '0%') {
+            if (!dayChange || !dayChangePercent) {
                 const candidates = Array.from(doc.querySelectorAll('span, div, td'))
                     .filter(el => {
                         const t = el.textContent.trim();
                         if (t.includes(':')) return false;
-                        return (t.includes('＋') || t.includes('－') || t.includes('%')) && t.length < 40 && !el.classList.contains('_3P_pZ');
+                        return (t.includes('＋') || t.includes('－') || t.includes('+') || t.includes('-') || t.includes('%')) && t.length < 40 && !el.classList.contains('_3P_pZ');
                     });
 
                 if (candidates.length > 0) {
-                    const best = candidates.find(el => (el.textContent.includes('＋') || el.textContent.includes('－')) && el.textContent.includes('%')) || candidates[0];
+                    // 1. 符号＋％の両方を含む要素を最優先
+                    const best = candidates.find(el => (el.textContent.includes('＋') || el.textContent.includes('－') || el.textContent.includes('+') || el.textContent.includes('-')) && el.textContent.includes('%')) 
+                               || candidates.find(el => el.textContent.includes('%') && /0\.0+/.test(el.textContent)) // 0(0.0%)用
+                               || candidates[0];
                     const clean = best.textContent.replace(/－/g, '-').replace(/＋/g, '+').replace(/,/g, '');
                     const matches = clean.match(/[+-]?[\d.]+/g);
                     if (matches && matches.length >= 1) {
-                        dayChange = dayChange === '0' ? matches[0] : dayChange;
-                        if (!dayChange.startsWith('+') && !dayChange.startsWith('-') && dayChange !== '0') dayChange = '+' + dayChange;
+                        let amtIndex = 0;
+                        // 価格混入の検知 (Price Leakage Detection)
+                        // 例: "5620 -6.00 (-0.19%)" -> ["5620", "-6.00", "-0.19"]
+                        if (matches.length >= 2 && !matches[0].startsWith('+') && !matches[0].startsWith('-')) {
+                            if (matches.length >= 3 || matches[1].startsWith('+') || matches[1].startsWith('-')) {
+                                amtIndex = 1;
+                            }
+                        }
 
-                        if (matches.length >= 2) {
-                            // dayChangePercent の符号を dayChange に合わせる（一貫性を保つ）
-                            let percentValue = matches[1];
+                        dayChange = dayChange || matches[amtIndex];
+                        if (dayChange && !dayChange.startsWith('+') && !dayChange.startsWith('-') && dayChange !== '0' && dayChange !== '0.00') {
+                            dayChange = '+' + dayChange;
+                        }
+
+                        if (matches.length > amtIndex + 1) {
+                            let percentValue = matches[amtIndex + 1];
                             if (dayChange.startsWith('-')) {
                                 dayChangePercent = '-' + percentValue.replace(/^-/, '') + '%';
                             } else {
                                 dayChangePercent = '+' + percentValue.replace(/^[+-]/, '') + '%';
                             }
-                        } else if (dayChangePercent === '0%') {
+                        } else if (!dayChangePercent) {
                             const pMatch = clean.match(/[\d.]+(?=%)/);
                             if (pMatch) {
                                 let percentValue = pMatch[0];
@@ -875,7 +865,9 @@ async function scrapeYahooJapan(code) {
         } else {
             // 米国指数専用の時刻取得ロジック
             if (isUSIndex) {
-                const indexTimeEl = doc.querySelector('._CommonPriceBoard__times_1g7gt_55 time');
+                const indexTimeEl = doc.querySelector('._CommonPriceBoard__times_1g7gt_55 time') || 
+                                   doc.querySelector('[class*="PriceBoard__times"] time') ||
+                                   doc.querySelector('[class*="Price__time"]');
                 if (indexTimeEl) {
                     const tMatch = indexTimeEl.textContent.trim().match(/\d{1,2}:\d{2}/);
                     if (tMatch) {
@@ -1101,67 +1093,18 @@ async function refreshMarketIndices() {
         }
     }
 
-    // 3. 注目株・市場
-    let itemsToFetch = [];
-    const isManual = featuredSettings.mode === 'manual';
+    // 3. 注目株・市場 (手動設定された3件を表示)
+    const itemsToFetch = [
+        { id: 'dji', code: featuredStocks.dji.code, format: (p) => `$${p.toLocaleString()}`, symbol: featuredStocks.dji.code, label: featuredStocks.dji.label },
+        { id: 'nasdaq', code: featuredStocks.nasdaq.code, format: (p) => p.toLocaleString(), symbol: featuredStocks.nasdaq.code, label: featuredStocks.nasdaq.label },
+        { id: 'sp500', code: featuredStocks.sp500.code, format: (p) => p.toLocaleString(), symbol: featuredStocks.sp500.code, label: featuredStocks.sp500.label }
+    ];
 
-    // UIの鉛筆ボタンをモードに合わせて表示/非表示にする
-    document.querySelectorAll('.btn-featured-edit').forEach(btn => {
-        // 設定ボタン(⚙️)以外の編集ボタンを制御
-        if (btn.id !== 'featured-settings-btn') {
-            btn.style.display = isManual ? 'block' : 'none';
-        }
+    // 全カードを確実に表示する
+    ['dji', 'nasdaq', 'sp500'].forEach(id => {
+        const card = document.getElementById(`featured-${id}`);
+        if (card) card.style.display = 'block';
     });
-
-    if (isManual) {
-        itemsToFetch = [
-            { id: 'dji', code: featuredStocks.dji.code, format: (p) => `$${p.toLocaleString()}`, symbol: featuredStocks.dji.code, label: featuredStocks.dji.label },
-            { id: 'nasdaq', code: featuredStocks.nasdaq.code, format: (p) => p.toLocaleString(), symbol: featuredStocks.nasdaq.code, label: featuredStocks.nasdaq.label },
-            { id: 'sp500', code: featuredStocks.sp500.code, format: (p) => p.toLocaleString(), symbol: featuredStocks.sp500.code, label: featuredStocks.sp500.label }
-        ];
-    } else {
-        // 自動モード：ランキングを取得
-        const topStocks = await scrapeRanking(
-            featuredSettings.mode,
-            featuredSettings.filter,
-            featuredSettings.industry,
-            featuredSettings.minPrice,
-            featuredSettings.maxPrice
-        );
-
-        if (topStocks && topStocks.length > 0) {
-            const ids = ['dji', 'nasdaq', 'sp500'];
-            // 必要な分だけカードを作成
-            itemsToFetch = topStocks.map((stock, idx) => {
-                if (idx >= 3) return null;
-                return {
-                    id: ids[idx],
-                    code: stock.code,
-                    format: (p) => p.toLocaleString(),
-                    label: stock.name,
-                    symbol: stock.code
-                };
-            }).filter(item => item !== null);
-
-            // 使わないカードを隠す
-            ids.forEach((id, idx) => {
-                const card = document.getElementById(`featured-${id}`);
-                if (card) card.style.display = idx < itemsToFetch.length ? 'block' : 'none';
-            });
-        } else {
-            // 1件も見つからない場合のフォールバック（手動モードの内容を表示）
-            itemsToFetch = [
-                { id: 'dji', code: featuredStocks.dji.code, format: (p) => `$${p.toLocaleString()}`, symbol: featuredStocks.dji.code, label: featuredStocks.dji.label },
-                { id: 'nasdaq', code: featuredStocks.nasdaq.code, format: (p) => p.toLocaleString(), symbol: featuredStocks.nasdaq.code, label: featuredStocks.nasdaq.label },
-                { id: 'sp500', code: featuredStocks.sp500.code, format: (p) => p.toLocaleString(), symbol: featuredStocks.sp500.code, label: featuredStocks.sp500.label }
-            ];
-            // 全カード表示
-            ['dji', 'nasdaq', 'sp500'].forEach(id => {
-                const card = document.getElementById(`featured-${id}`);
-                if (card) card.style.display = 'block';
-            });
-        }
-    }
 
     await Promise.all(itemsToFetch.map(async (item) => {
         const result = await fetchIndividualPrice(item.symbol);
@@ -1185,9 +1128,6 @@ async function refreshMarketIndices() {
             }
         }
     }));
-
-    // 購入可否判定（非同期・バックグラウンド実行）
-    runAllBuyJudgments(itemsToFetch);
 }
 
 /* =======================================================
@@ -1238,340 +1178,9 @@ async function fetchHistoricalData(code) {
     }
 }
 
-// --- 移動平均 ---
-function movingAverage(data, period, key = 'close') {
-    if (!data || data.length < period) return null;
-    return data.slice(-period).reduce((sum, d) => sum + d[key], 0) / period;
-}
-
-// --- 判定1: 地合い（指数が25日線の上） ---
-function isMarketOK(indexData) {
-    const price = indexData.at(-1).close;
-    const ma25 = movingAverage(indexData, 25);
-    return ma25 !== null && price > ma25 * 1.0; // ちょうど乗っているケースもOK
-}
-
-// --- 判定2: 上昇トレンド（株価>MA25、かつMA25上向き） ---
-function isUpTrend(stockData) {
-    if (stockData.length < 26) return false;
-    const price = stockData.at(-1).close;
-    const ma25 = movingAverage(stockData, 25);
-    const ma25Prev = movingAverage(stockData.slice(0, -1), 25);
-    return ma25 !== null && ma25Prev !== null && price > ma25 && ma25 > ma25Prev;
-}
-
-// --- 判定3: 出来高（20日平均比120%以上） ---
-function isVolumeValid(stockData) {
-    const today = stockData.at(-1);
-    const avgVol = movingAverage(stockData, 20, 'volume');
-    return avgVol !== null && today.volume >= avgVol * 1.2;
-}
-
-// --- 判定4: 需給・イベント ---
-function isSupplyDemandOK({ creditRatio = 0, earningsSoon = false }) {
-    if (creditRatio > 10) return false;
-    if (earningsSoon) return false;
-    return true;
-}
-
-// --- 判定5: リスク（MA25からの乖離が5%以内） ---
-function hasAcceptableRisk(stockData) {
-    const price = stockData.at(-1).close;
-    const ma25 = movingAverage(stockData, 25);
-    if (!ma25) return false;
-    const riskPct = (price - ma25) / ma25; // ✅ 分母はma25が正しい
-    return riskPct <= 0.05;
-}
-
-// --- 最終判定 ---
-function canBuyNewStock({ stockData, indexData, creditRatio = 0, earningsSoon = false }) {
-    if (!indexData || !isMarketOK(indexData))
-        return { buy: false, reason: '地合いNG（指数25日線下）' };
-    if (!stockData || !isUpTrend(stockData))
-        return { buy: false, reason: 'トレンドNG' };
-    if (!isVolumeValid(stockData))
-        return { buy: false, reason: '出来高不足' };
-    if (!isSupplyDemandOK({ creditRatio, earningsSoon }))
-        return { buy: false, reason: '需給・決算NG' };
-    if (!hasAcceptableRisk(stockData))
-        return { buy: false, reason: 'リスク幅超過(>5%)' };
-    return { buy: true, reason: '全条件クリア' };
-}
-
-// --- 地合い判定用の日経インデックスキャッシュ ---
-let _nikkeiHistoryCache = null;
-let _nikkeiHistoryTs = 0;
-
-async function getNikkeiHistory() {
-    if (_nikkeiHistoryCache && Date.now() - _nikkeiHistoryTs < _HISTORY_TTL) {
-        return _nikkeiHistoryCache;
-    }
-    const data = await fetchHistoricalData('^N225');
-    if (data) {
-        _nikkeiHistoryCache = data;
-        _nikkeiHistoryTs = Date.now();
-    }
-    return _nikkeiHistoryCache;
-}
-
-// --- 判定をカードに反映 ---
-function renderJudgment(id, result) {
-    const el = document.getElementById(`${id}-judgment`);
-    if (!el) return;
-    if (!result) {
-        el.innerHTML = '';
-        return;
-    }
-    if (result.buy) {
-        el.innerHTML = `<span class="judgment-ok">✅ 購入OK</span>`;
-    } else {
-        el.innerHTML = `<span class="judgment-ng">⚠️ ${result.reason}</span>`;
-    }
-}
-
-// --- 全注目株に対して判定を並列実行 ---
-async function runAllBuyJudgments(items) {
-    // 地合い判定用に日経データを取得
-    const nikkeiData = await getNikkeiHistory();
-
-    await Promise.all(items.map(async (item) => {
-        const judgeEl = document.getElementById(`${item.id}-judgment`);
-        if (!judgeEl) return;
-
-        // 判定中表示
-        judgeEl.innerHTML = `<span class="judgment-loading">判定中...</span>`;
-
-        const stockData = await fetchHistoricalData(item.code);
-        if (!stockData || stockData.length < 25) {
-            judgeEl.innerHTML = `<span class="judgment-loading">データ不足</span>`;
-            return;
-        }
-
-        const result = canBuyNewStock({
-            stockData,
-            indexData: nikkeiData,
-            creditRatio: 0,   // 信用倍率は外部データが必要なため0（常にOK）
-            earningsSoon: false, // 決算情報は外部データが必要なためfalse
-        });
-
-        renderJudgment(item.id, result);
-        console.log(`[Judgment] ${item.code} (${item.label}): ${result.buy ? 'BUY' : 'NG'} - ${result.reason}`);
-    }));
-}
 
 
-// 東証の証券コードレンジから業種を判定するマッピング
-// Yahoo Japan Finance の industryCode (33業種コード) と証券コード範囲の対応表
-// 参考: 東証の業種別コード体系に基づく（おおよその目安として使用）
-const INDUSTRY_CODE_RANGES = {
-    '1050': [1300, 1399], // 水産・農林業
-    '1100': [1400, 1499], // 鉱業
-    '2050': [1500, 1999], // 建設業 (1500〜1999)
-    '3050': [2000, 2999], // 食料品 (2000〜2999)
-    '3100': [3000, 3099], // 繊維製品
-    '3150': [3800, 3849], // パルプ・紙
-    '3200': [4000, 4099], // 化学
-    '3250': [4500, 4599], // 医薬品
-    '3300': [5100, 5199], // ゴム製品
-    '3350': [5200, 5299], // ガラス・土石製品
-    '3400': [5400, 5499], // 鉄鋼
-    '3450': [5700, 5799], // 非鉄金属
-    '3500': [5900, 5999], // 金属製品
-    '3600': [6000, 6499], // 機械
-    '3650': [6500, 6999], // 電気機器
-    '3700': [7000, 7299], // 輸送用機器
-    '3750': [7300, 7499], // 精密機器
-    '3800': [7500, 7999], // その他製品
-    '4050': [9500, 9599], // 電気・ガス業
-    '5050': [9000, 9099], // 陸運業
-    '5100': [9100, 9139], // 海運業
-    '5150': [9200, 9249], // 空運業
-    '5200': [9300, 9369], // 倉庫・運輸関連業
-    '5250': [4700, 4999], // 情報・通信業
-    '6050': [8000, 8099], // 卸売業
-    '6100': [8100, 8299], // 小売業
-    '7050': [8300, 8399], // 銀行業
-    '7100': [8500, 8599], // 証券業
-    '7150': [8600, 8699], // 保険業
-    '7200': [8700, 8799], // その他金融業
-    '8050': [8800, 8999], // 不動産業
-    '9050': [9600, 9999], // サービス業
-};
 
-/**
- * 銘柄コードから業種コード（industryCode）に属するかを判定
- * Yahoo Finance のランキングはJS動的レンダリングのため、
- * サーバー側では業種フィルターが反映されない。
- * そのため取得後にクライアント側でフィルタリングを行う。
- */
-function matchesIndustryCode(stockCode, industryCode) {
-    if (!industryCode || industryCode === 'all') return true;
-    const range = INDUSTRY_CODE_RANGES[industryCode];
-    if (!range) return true; // 未定義の業種コードは除外せず通過させる
-    const code = parseInt(stockCode, 10);
-    return code >= range[0] && code <= range[1];
-}
-
-// ランキングスクレイピング
-async function scrapeRanking(mode, market, industry, minPrice, maxPrice) {
-    const type = mode.replace('auto_', '');
-    let url = `https://finance.yahoo.co.jp/stocks/ranking/${type}?_ts=${Date.now()}`;
-
-    // 市場フィルター
-    const marketMap = { 'all': 'all', 'prime': 'tseP', 'standard': 'tseS', 'growth': 'tseG' };
-    url += `&market=${marketMap[market] || 'all'}`;
-
-    // 業種フィルター（URLパラメータとして送ることも試みる）
-    // ※ Yahoo Japan FinanceはJS動的レンダリングのためサーバー側では無視される場合があるが、
-    //   将来的にサーバー側で対応された場合への備えとして残す。
-    //   実際のフィルタリングはスクレイプ後にクライアント側で行う。
-    if (industry !== 'all') {
-        url += `&industryCode=${industry}`;
-    }
-
-    console.log(`[scrapeRanking] URL: ${url}, industry: ${industry}`);
-
-    try {
-        const html = await fetchWithProxy(url);
-        if (!html) return null;
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-
-        const rows = doc.querySelectorAll('tr[class*="RankingTable__row"], .RankingTable__row, table tr:not(:first-child)');
-        const allStocks = [];
-        const min = minPrice ? parseFloat(minPrice) : null;
-        const max = maxPrice ? parseFloat(maxPrice) : null;
-
-        // 十分な候補を確保するため、業種フィルターがある場合は多めに取得する
-        const collectLimit = (industry !== 'all') ? 100 : 50;
-
-        for (const row of rows) {
-            if (allStocks.length >= collectLimit) break;
-
-            const codeEl = row.querySelector('a[href*="/quote/"], [class*="RankingTable__code"]');
-            const nameEl = row.querySelector('[class*="RankingTable__name"], .RankingTable__name, a[href*="/quote/"] span');
-
-            if (codeEl) {
-                const href = codeEl.getAttribute('href') || '';
-                const codeMatch = href.match(/quote\/(\d{4})/);
-                const code = codeMatch ? codeMatch[1] : codeEl.textContent.trim().match(/\d{4}/)?.[0];
-
-                if (code) {
-                    // 株価の抽出をより柔軟に
-                    let price = NaN;
-                    let priceEl = row.querySelector('[class*="RankingTable__price"], .RankingTable__price');
-
-                    if (!priceEl) {
-                        // クラス名で見つからない場合は td を走査
-                        const tds = Array.from(row.querySelectorAll('td'));
-                        // 6番目(index 5)を優先的にチェック
-                        const candidates = [tds[5], tds[4], tds[6], ...tds];
-                        for (const td of candidates) {
-                            if (!td) continue;
-                            const val = parseFloat(td.textContent.replace(/,/g, ''));
-                            // コード(4桁)と同じ値でない、かつ妥当な数値なら採用
-                            if (!isNaN(val) && val !== parseInt(code)) {
-                                price = val;
-                                break;
-                            }
-                        }
-                    } else {
-                        price = parseFloat(priceEl.textContent.replace(/,/g, ''));
-                    }
-
-                    // 株価フィルター
-                    if (min !== null || max !== null) {
-                        if (!isNaN(price)) {
-                            if (min !== null && price < min) continue;
-                            if (max !== null && price > max) continue;
-                        } else {
-                            // フィルタ指定があるのに価格が判定できない場合は除外
-                            continue;
-                        }
-                    }
-
-                    let name = nameEl ? nameEl.textContent.trim() : '';
-                    if (!name && codeEl.textContent.includes(code)) {
-                        name = codeEl.textContent.replace(code, '').trim();
-                    }
-                    allStocks.push({ code, name, price });
-                }
-            }
-        }
-
-        // フォールバック解析：まだ取れていない場合
-        if (allStocks.length === 0) {
-            const links = Array.from(doc.querySelectorAll('a[href*="/quote/"]'));
-            for (const link of links) {
-                const href = link.getAttribute('href') || '';
-                const codeMatch = href.match(/quote\/(\d{4})/);
-                if (codeMatch) {
-                    const code = codeMatch[1];
-                    if (!allStocks.find(s => s.code === code)) {
-                        allStocks.push({ code, name: link.textContent.trim().replace(code, '').trim() });
-                    }
-                }
-                if (allStocks.length >= collectLimit) break;
-            }
-        }
-
-        // ★クライアント側業種フィルター★
-        // Yahoo Japan Finance のランキングはJSレンダリングのため，
-        // URLの industryCode パラメータがサーバー側で反映されないことがある。
-        // そのため，取得した銘柄コードのレンジで業種を判定してフィルタリングする。
-        let filteredStocks = allStocks;
-        if (industry !== 'all') {
-            filteredStocks = allStocks.filter(s => matchesIndustryCode(s.code, industry));
-            console.log(`[scrapeRanking] Industry filter '${industry}': ${allStocks.length}件 → ${filteredStocks.length}件`);
-        }
-
-        return filteredStocks.slice(0, 3);
-    } catch (e) {
-        console.error('Ranking scrape failed:', e);
-        return null;
-    }
-}
-
-function openFeaturedSettingsModal() {
-    const modal = document.getElementById('featured-settings-modal');
-    if (!modal) return;
-
-    document.getElementById('featured-mode').value = featuredSettings.mode;
-    document.getElementById('featured-filter').value = featuredSettings.filter;
-    document.getElementById('featured-industry').value = featuredSettings.industry;
-    document.getElementById('featured-min-price').value = featuredSettings.minPrice || '';
-    document.getElementById('featured-max-price').value = featuredSettings.maxPrice || '';
-
-    const autoOptions = document.getElementById('featured-auto-options');
-    if (autoOptions) autoOptions.style.display = featuredSettings.mode === 'manual' ? 'none' : 'block';
-
-    modal.style.display = 'flex';
-    document.body.style.overflow = 'hidden';
-}
-
-function closeFeaturedSettingsModal() {
-    const modal = document.getElementById('featured-settings-modal');
-    if (modal) modal.style.display = 'none';
-    document.body.style.overflow = 'auto';
-}
-
-async function saveFeaturedSettingsAndUpdate() {
-    featuredSettings.mode = document.getElementById('featured-mode').value;
-    featuredSettings.filter = document.getElementById('featured-filter').value;
-    featuredSettings.industry = document.getElementById('featured-industry').value;
-    featuredSettings.minPrice = document.getElementById('featured-min-price').value;
-    featuredSettings.maxPrice = document.getElementById('featured-max-price').value;
-
-    saveFeaturedSettings();
-    closeFeaturedSettingsModal();
-
-    // 即座に更新
-    showLoadingState();
-    try {
-        await refreshMarketIndices();
-    } finally {
-        hideLoadingState();
-    }
-}
 
 async function editFeaturedStock(id) {
     const current = featuredStocks[id];
@@ -1612,6 +1221,14 @@ async function editFeaturedStock(id) {
 async function autoFetchStockData(code) {
     const nameInput = document.getElementById('name');
     const priceInput = document.getElementById('current-price');
+    
+    // 現在の値を保持
+    const oldName = nameInput.value;
+    const oldPrice = priceInput.value;
+    
+    // ローディング中であることを明示
+    nameInput.value = '取得中...';
+    priceInput.value = '取得中...';
     nameInput.placeholder = '取得中...';
     priceInput.placeholder = '取得中...';
 
@@ -1620,6 +1237,10 @@ async function autoFetchStockData(code) {
         nameInput.value = result.name;
         priceInput.value = result.price;
         lastFetchResult = result;
+    } else {
+        // 失敗時は元の値に戻すか空にする
+        nameInput.value = oldName !== '取得中...' ? oldName : '';
+        priceInput.value = oldPrice !== '取得中...' ? oldPrice : '';
     }
     nameInput.placeholder = '例: トヨタ自動車';
     priceInput.placeholder = '0.00';
