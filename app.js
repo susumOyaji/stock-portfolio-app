@@ -14,7 +14,8 @@ const FEATURED_KEY = 'stock_portfolio_featured';
 const DEFAULT_FEATURED = {
     dji: { code: '^DJI', label: 'NYダウ' },
     nasdaq: { code: '^IXIC', label: 'Nasdaq' },
-    sp500: { code: '^GSPC', label: 'S&P 500' }
+    sp500: { code: '^GSPC', label: 'S&P 500' },
+    stock6758: { code: '6758', label: 'SONY' }
 };
 
 let featuredStocks = { ...DEFAULT_FEATURED };
@@ -305,10 +306,15 @@ function saveData() { localStorage.setItem(STORAGE_KEY, JSON.stringify(holdings)
 function loadFeaturedData() {
     const saved = localStorage.getItem(FEATURED_KEY);
     if (saved) {
-        try { featuredStocks = JSON.parse(saved); } catch (e) { featuredStocks = { ...DEFAULT_FEATURED }; }
+        try {
+            featuredStocks = { ...DEFAULT_FEATURED, ...JSON.parse(saved) };
+        } catch (e) {
+            featuredStocks = { ...DEFAULT_FEATURED };
+        }
+    } else {
+        featuredStocks = { ...DEFAULT_FEATURED };
     }
 }
-function saveFeaturedData() { localStorage.setItem(FEATURED_KEY, JSON.stringify(featuredStocks)); }
 function saveFeaturedData() { localStorage.setItem(FEATURED_KEY, JSON.stringify(featuredStocks)); }
 
 // 自動更新タイマーの管理
@@ -1093,15 +1099,16 @@ async function refreshMarketIndices() {
         }
     }
 
-    // 3. 注目株・市場 (手動設定された3件を表示)
+    // 3. 注目株・市場 (手動設定された4件を表示)
     const itemsToFetch = [
         { id: 'dji', code: featuredStocks.dji.code, format: (p) => `$${p.toLocaleString()}`, symbol: featuredStocks.dji.code, label: featuredStocks.dji.label },
         { id: 'nasdaq', code: featuredStocks.nasdaq.code, format: (p) => p.toLocaleString(), symbol: featuredStocks.nasdaq.code, label: featuredStocks.nasdaq.label },
-        { id: 'sp500', code: featuredStocks.sp500.code, format: (p) => p.toLocaleString(), symbol: featuredStocks.sp500.code, label: featuredStocks.sp500.label }
+        { id: 'sp500', code: featuredStocks.sp500.code, format: (p) => p.toLocaleString(), symbol: featuredStocks.sp500.code, label: featuredStocks.sp500.label },
+        { id: 'stock6758', code: featuredStocks.stock6758.code, format: (p) => `¥${p.toLocaleString()}`, symbol: featuredStocks.stock6758.code, label: featuredStocks.stock6758.label }
     ];
 
     // 全カードを確実に表示する
-    ['dji', 'nasdaq', 'sp500'].forEach(id => {
+    ['dji', 'nasdaq', 'sp500', 'stock6758'].forEach(id => {
         const card = document.getElementById(`featured-${id}`);
         if (card) card.style.display = 'block';
     });
