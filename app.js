@@ -6,6 +6,7 @@ let holdings = [];
 let editingIndex = null;
 let lastFetchResult = null;
 let autoUpdateTimer = null;
+let usdJpyRate = null;
 const STORAGE_KEY = 'stock_portfolio_data';
 const SETTINGS_KEY = 'stock_portfolio_settings';
 const FEATURED_KEY = 'stock_portfolio_featured';
@@ -374,11 +375,23 @@ function formatCurrency(value) {
     return new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' }).format(Math.round(value));
 }
 
+function isJPStockCode(code) {
+    if (!code) return false;
+    const normalized = String(code).trim().toUpperCase();
+    return /^\d{4}(?:\.T)?$/.test(normalized) || /^\d{3}[A-Z0-9](?:\.T)?$/.test(normalized);
+}
+
+function normalizeJPStockSymbol(code) {
+    const normalized = String(code).trim().toUpperCase();
+    if (isJPStockCode(normalized) && !normalized.includes('.T')) return `${normalized}.T`;
+    return normalized;
+}
+
 function isUSStockCode(code) {
     if (!code) return false;
     const normalized = String(code).trim().toUpperCase();
     if (normalized === '^DJI' || normalized === '^IXIC' || normalized === '^GSPC' || normalized === '^N225') return true;
-    if (/^\d{4}(?:\.T)?$/.test(normalized)) return false;
+    if (isJPStockCode(normalized)) return false;
     if (normalized.includes('.T')) return false;
     if (normalized.includes('=') || normalized.includes('JPY')) return false;
     return /^[A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)?$/.test(normalized);
@@ -395,6 +408,20 @@ function formatDollar(value) {
 
 function formatStockCurrency(value, stock) {
     return isUSStockCode(stock?.code) ? formatDollar(value) : formatCurrency(value);
+}
+
+function isValidStockName(name) {
+    if (!name) return false;
+    const normalized = String(name).trim();
+    if (!normalized) return false;
+    if (normalized.includes('ご覧になろうとしているページ')) return false;
+    if (normalized === '株価・株式情報' || normalized === 'Yahoo!ファイナンス') return false;
+    return true;
+}
+
+function toJPY(value, stock) {
+    if (!isUSStockCode(stock?.code)) return value;
+    return usdJpyRate ? value * usdJpyRate : value;
 }
 
 function formatPercent(value) { return value.toFixed(2) + '%'; }
@@ -433,8 +460,8 @@ function renderUI() {
     sortedHoldings.forEach((stock) => {
         const index = holdings.indexOf(stock);
         const metrics = calculateMetrics(stock);
-        totalValuation += metrics.valuation;
-        totalCost += metrics.costBasis;
+        totalValuation += toJPY(metrics.valuation, stock);
+        totalCost += toJPY(metrics.costBasis, stock);
 
         const row = document.createElement('tr');
         const plClass = metrics.profitLoss >= 0 ? 'value-positive' : 'value-negative';
@@ -502,7 +529,8 @@ function renderUI() {
     let totalDayChange = 0;
     holdings.forEach(stock => {
         const changeVal = normalizeDayChangeValue(stock.dayChange);
-        totalDayChange += changeVal * (stock.quantity || 0);
+        const stockDayChange = changeVal * (stock.quantity || 0);
+        totalDayChange += toJPY(stockDayChange, stock);
     });
 
     document.getElementById('total-valuation').textContent = formatCurrency(totalValuation);
@@ -574,13 +602,13 @@ async function scrapeYahooJapan(code) {
     if (scrapeCode.startsWith('USDJPY')) scrapeCode = 'USDJPY=FX';
 
     // symbol は URL 用。^DJI のような記号はエンコードが必要
-    const symbol = /^\d{4}$/.test(scrapeCode) ? `${scrapeCode}.T` :
+    const symbol = isJPStockCode(scrapeCode) ? normalizeJPStockSymbol(scrapeCode) :
         (scrapeCode === '^DJI' ? '%5EDJI' :
             (scrapeCode === '^IXIC' ? '%5EIXIC' :
                 (scrapeCode === '^GSPC' ? '%5EGSPC' : scrapeCode)));
 
     // 各種フラグ
-    const isJP = symbol.endsWith('.T') || /^\d{4}/.test(symbol);
+    const isJP = isJPStockCode(scrapeCode) || symbol.endsWith('.T');
     const isDJI = code === '^DJI' || symbol === '%5EDJI' || symbol === 'DJI';
     const isNasdaq = code === '^IXIC' || symbol === '%5EIXIC' || symbol === 'IXIC';
     const isSP500 = code === '^GSPC' || symbol === '%5EGSPC' || symbol === 'GSPC';
@@ -1030,6 +1058,41 @@ async function scrapeYahooJapan(code) {
 }
 
 async function fetchIndividualPrice(code) {
+    // 英数字の日本株コード（285Aなど）はチャートAPIを優先
+    if (isJPStockCode(code) && /^\d{3}[A-Z0-9](?:\.T)?$/.test(String(code).trim().toUpperCase())) {
+        try {
+            const symbol = normalizeJPStockSymbol(code);
+            const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?range=1d&interval=1m&_ts=${Date.now()}`;
+            const text = await fetchWithProxy(url);
+            if (text) {
+                const data = JSON.parse(text);
+                const res = data.chart?.result?.[0];
+                if (res) {
+                    const meta = res.meta;
+                    const price = meta.regularMarketPrice;
+                    const change = meta.fullDayChange ?? meta.regularMarketChange;
+                    const chartPreviousClose = meta.chartPreviousClose || meta.previousClose;
+                    const dayChange = change != null
+                        ? (change >= 0 ? '+' : '') + change.toFixed(2)
+                        : ((price - chartPreviousClose) >= 0 ? '+' : '') + (price - chartPreviousClose).toFixed(2);
+                    const changePercent = meta.regularMarketChangePercent ?? ((price - chartPreviousClose) / chartPreviousClose * 100);
+                    const dayChangePercent = (changePercent >= 0 ? '+' : '') + changePercent.toFixed(2) + '%';
+                    return {
+                        price,
+                        name: isValidStockName(meta.longName) ? meta.longName : (isValidStockName(meta.shortName) ? meta.shortName : code),
+                        time: new Date(meta.regularMarketTime * 1000).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }),
+                        checkTime: new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }),
+                        dayChange,
+                        dayChangePercent,
+                        keywords: []
+                    };
+                }
+            }
+        } catch (e) {
+            console.warn(`[285A] Chart API fetch failed for ${code}:`, e);
+        }
+    }
+
     // スクレイピングで情報を取得
     const result = await scrapeYahooJapan(code);
 
@@ -1037,8 +1100,8 @@ async function fetchIndividualPrice(code) {
     if (!result || result.price === 0) {
         try {
             const normalizedCode = String(code).trim().toUpperCase();
-            const symbol = /^\d{4}$/.test(normalizedCode)
-                ? `${normalizedCode}.T`
+            const symbol = isJPStockCode(normalizedCode)
+                ? normalizeJPStockSymbol(normalizedCode)
                 : (normalizedCode === '^DJI' ? '%5EDJI'
                     : normalizedCode === '^IXIC' ? '%5EIXIC'
                         : normalizedCode === '^GSPC' ? '%5EGSPC'
@@ -1085,6 +1148,7 @@ async function refreshAllPrices() {
             const result = await fetchIndividualPrice(stock.code);
             if (result) {
                 stock.currentPrice = result.price;
+                if (isValidStockName(result.name)) stock.name = result.name;
                 stock.dayChange = result.dayChange;
                 stock.dayChangePercent = result.dayChangePercent;
                 stock.checkTime = fetchTime; // すべての行に共通のフェッチ開始時刻をセット
@@ -1123,6 +1187,7 @@ async function refreshMarketIndices() {
     // 2. ドル/円
     const usdjpyResult = await fetchIndividualPrice('USDJPY=X');
     if (usdjpyResult) {
+        usdJpyRate = usdjpyResult.price;
         const priceEl = document.getElementById('usdjpy-price');
         const changeEl = document.getElementById('usdjpy-change');
         if (priceEl && changeEl) {
@@ -1168,6 +1233,8 @@ async function refreshMarketIndices() {
             }
         }
     }));
+
+    if (holdings.length > 0) renderUI();
 }
 
 /* =======================================================
@@ -1185,7 +1252,7 @@ async function fetchHistoricalData(code) {
 
     // Yahoo Finance v8 chart API（3ヶ月・日足）
     let symbol = code;
-    if (/^\d{4}$/.test(code)) symbol = `${code}.T`;
+    if (isJPStockCode(code)) symbol = normalizeJPStockSymbol(code);
     else if (code === '^N225') symbol = '998407.O';
     else if (code === '^DJI') symbol = '%5EDJI';
     else if (code === '^IXIC') symbol = '%5EIXIC';
@@ -1274,7 +1341,7 @@ async function autoFetchStockData(code) {
 
     const result = await fetchIndividualPrice(code);
     if (result) {
-        nameInput.value = result.name;
+        nameInput.value = isValidStockName(result.name) ? result.name : code;
         priceInput.value = result.price;
         lastFetchResult = result;
     } else {
