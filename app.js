@@ -247,6 +247,9 @@ function setupEventListeners() {
 
     codeInput.addEventListener('input', (e) => {
         const code = e.target.value.trim();
+        const isUS = isUSStockCode(code);
+        document.querySelector('label[for="purchase-price"]').textContent = `取得単価 (${isUS ? '$' : '¥'})`;
+        document.querySelector('label[for="current-price"]').textContent = `現在価格 (${isUS ? '$' : '¥'})`;
         clearTimeout(fetchTimeout);
         if (code.length >= 4 || code.includes('^') || code.includes('=') || code.includes('.')) {
             fetchTimeout = setTimeout(() => autoFetchStockData(code), 800);
@@ -370,6 +373,30 @@ function startAutoUpdate(minutes) {
 function formatCurrency(value) {
     return new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' }).format(Math.round(value));
 }
+
+function isUSStockCode(code) {
+    if (!code) return false;
+    const normalized = String(code).trim().toUpperCase();
+    if (normalized === '^DJI' || normalized === '^IXIC' || normalized === '^GSPC' || normalized === '^N225') return true;
+    if (/^\d{4}(?:\.T)?$/.test(normalized)) return false;
+    if (normalized.includes('.T')) return false;
+    if (normalized.includes('=') || normalized.includes('JPY')) return false;
+    return /^[A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)?$/.test(normalized);
+}
+
+function formatDollar(value) {
+    return new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: 'USD',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    }).format(value);
+}
+
+function formatStockCurrency(value, stock) {
+    return isUSStockCode(stock?.code) ? formatDollar(value) : formatCurrency(value);
+}
+
 function formatPercent(value) { return value.toFixed(2) + '%'; }
 
 function calculateMetrics(stock) {
@@ -435,9 +462,9 @@ function renderUI() {
                 </div>
             </td>
             <td>${stock.quantity.toLocaleString()}</td>
-            <td>${formatCurrency(stock.purchasePrice)}</td>
+            <td>${formatStockCurrency(stock.purchasePrice, stock)}</td>
             <td>
-                <div class="price-current">${stock.currentPrice ? formatCurrency(stock.currentPrice) : '--'}</div>
+                <div class="price-current">${stock.currentPrice ? formatStockCurrency(stock.currentPrice, stock) : '--'}</div>
                 <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.2rem;">
                     <div style="font-size: 0.65rem; color: var(--text-muted);">${displayTime}</div>
                     ${!marketStatus.isOpen ? `<div style="font-size: 0.5rem; color: var(--text-muted); opacity: 0.7; font-family: monospace; background: rgba(0,0,0,0.05); padding: 0 2px; border-radius: 2px;" title="Selector">${stock.selector || 'N/A'}</div>` : ''}
@@ -453,9 +480,9 @@ function renderUI() {
                     ${_changePct}
                 </div>
             </td>
-            <td>${formatCurrency(metrics.valuation)}</td>
+            <td>${formatStockCurrency(metrics.valuation, stock)}</td>
             <td>
-                <div class="${plClass}" style="font-weight: 700;">${plSign}${formatCurrency(metrics.profitLoss)}</div>
+                <div class="${plClass}" style="font-weight: 700;">${plSign}${formatStockCurrency(metrics.profitLoss, stock)}</div>
                 <div class="${plClass}" style="font-size: 0.75rem;">${plSign}${formatPercent(metrics.profitLossRate)}</div>
             </td>
             <td>
@@ -1009,7 +1036,13 @@ async function fetchIndividualPrice(code) {
     // 日本のスクレイピングで取得できなかった場合のフォールバック（米国株など）
     if (!result || result.price === 0) {
         try {
-            const symbol = code.length <= 4 && !code.includes('^') ? `${code}.T` : code;
+            const normalizedCode = String(code).trim().toUpperCase();
+            const symbol = /^\d{4}$/.test(normalizedCode)
+                ? `${normalizedCode}.T`
+                : (normalizedCode === '^DJI' ? '%5EDJI'
+                    : normalizedCode === '^IXIC' ? '%5EIXIC'
+                        : normalizedCode === '^GSPC' ? '%5EGSPC'
+                            : normalizedCode);
             const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?_ts=${Date.now()}`;
             const text = await fetchWithProxy(url);
             if (text) {
